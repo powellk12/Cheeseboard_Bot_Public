@@ -1,0 +1,123 @@
+import requests
+import smtplib
+from bs4 import BeautifulSoup
+from email.mime.multipart import MIMEMultipart
+from email.mime.text import MIMEText
+
+# -----------------------------
+# Configuration
+# -----------------------------
+URL = "https://cheeseboardcollective.coop/home/pizza/pizza-schedule/"  # Replace with actual page
+KEYWORDS = ["potato", "squash", "pickle", "ranch", "pesto"]  # your keywords
+
+EMAIL_SENDER = "YOUR_EMAIL_HERE"
+EMAIL_PASSWORD = "YOUR_EMAIL_PASSWORD"  # use App Password if Gmail
+EMAIL_RECIPIENTS = ["YOUR_EMAIL_HERE", "YOUR_FRIEND_EMAIL"]
+
+# -----------------------------
+# Step 1: Scrape menu
+# -----------------------------
+def fetch_menu():
+    """Scrape Cheeseboard pizza menu by pairing div.date and div.menu sections.
+       Stop reading each menu blurb at the first occurrence of 'salad'."""
+    response = requests.get(URL)
+    response.raise_for_status()
+    soup = BeautifulSoup(response.text, "html.parser")
+
+    dates = [div.get_text(strip=True) for div in soup.find_all("div", class_="date")]
+    menus_raw = [div.get_text(strip=True) for div in soup.find_all("div", class_="menu")]
+
+    if len(dates) != len(menus_raw):
+        print("⚠️ Warning: Number of dates and menu sections do not match!")
+
+    weekly_menu = {}
+    for date, menu in zip(dates, menus_raw):
+        # Find first occurrence of 'salad' (case-insensitive)
+        cutoff_idx = menu.lower().find("salad")
+        if cutoff_idx != -1:
+            menu = menu[:cutoff_idx].strip()
+        weekly_menu[date] = menu
+
+    return weekly_menu
+
+weekly_menu = fetch_menu()
+
+print("---- SCRAPED WEEKLY MENU ----")
+for date, menu in weekly_menu.items():
+    print(f"{date}:\n{menu}\n{'-'*40}")
+
+
+# -----------------------------
+# Step 2: Filter by keywords
+# -----------------------------
+def find_keywords(weekly_menu):
+    matches = {}
+    for date, menu in weekly_menu.items():
+        found = [kw for kw in KEYWORDS if kw.lower() in menu.lower()]
+        if found:
+            matches[date] = (found, menu)
+    return matches
+
+matches = find_keywords(weekly_menu)    # Step 2: find keywords
+
+# Print the matches for debugging
+print("---- KEYWORDS FOUND ----")
+if not matches:
+    print("No keywords found this week.")
+else:
+    for date, (found_keywords, menu) in matches.items():
+        print(f"{date}:")
+        print(f"Keywords: {', '.join(found_keywords)}")
+        print(f"Menu blurb:\n{menu}")
+        print("-" * 40)
+
+# -----------------------------
+# Step 3: Build HTML email
+# -----------------------------
+def build_html_email(matches):
+    if not matches:
+        return "<p>No matching pizza blurbs found this week.</p>"
+
+    html_content = "<h2>This Week's Radical Flavors</h2>"
+    for date, (found_keywords, menu) in matches.items():
+        html_content += f"<h3>{date}</h3>"
+        html_content += f"<p>{menu}</p>"
+    return html_content
+
+# -----------------------------
+# Step 4: Send email
+# -----------------------------
+def send_email(html_content):
+    msg = MIMEMultipart("alternative")
+    msg["From"] = EMAIL_SENDER
+    msg["To"] = ", ".join(EMAIL_RECIPIENTS)
+    msg["Subject"] = "🍕 Cheeseboard Weekly Menu Alert 🍕"
+
+    part = MIMEText(html_content, "html")
+    msg.attach(part)
+
+    with smtplib.SMTP_SSL("smtp.gmail.com", 465) as server:
+        server.login(EMAIL_SENDER, EMAIL_PASSWORD)
+        server.sendmail(EMAIL_SENDER, EMAIL_RECIPIENTS, msg.as_string())
+
+# -----------------------------
+# Step 5: Run bot
+# -----------------------------
+def run_bot():
+    weekly_menu = fetch_menu()
+    print("---- WEEKLY MENU SCRAPED ----")
+    for date, menu in weekly_menu.items():
+        print(f"{date}:\n{menu}\n{'-'*40}")
+
+    matches = find_keywords(weekly_menu)
+    html_email = build_html_email(matches)
+
+    if matches:
+        send_email(html_email)
+        print("✅ Email sent with keyword matches!")
+    else:
+        print("No keywords found. No email sent.")
+
+# Run the bot
+if __name__ == "__main__":
+    run_bot()
